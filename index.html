@@ -183,10 +183,11 @@
   <div class="meter" id="meter"><i></i></div>
 
   <div class="btns">
+    <button class="btn primary" id="openBtn" style="display:none">🧭 브라우저로 열어서 불기</button>
     <button class="btn primary" id="micBtn">🎤 마이크 켜고 불기</button>
     <button class="btn ghost" id="tapBtn">버튼으로 끄기</button>
   </div>
-  <p class="hint">마이크가 안 되면 버튼이나 케이크를 눌러도 꺼져요.</p>
+  <p class="hint" id="hint">마이크가 안 되면 버튼이나 케이크를 눌러도 꺼져요.</p>
 </div>
 
 <div id="confetti"></div>
@@ -411,9 +412,13 @@
     micBtn.disabled = true;
     micBtn.textContent = '마이크 켜는 중…';
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
-      });
+      // 권한 창이 안 뜨고 멈춰 있으면 15초 뒤 버튼 안내로 넘어가기
+      stream = await Promise.race([
+        navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
+        }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 15000))
+      ]);
       const AC = window.AudioContext || window.webkitAudioContext;
       ctx = new AC();
       if (ctx.state === 'suspended') await ctx.resume();
@@ -445,6 +450,34 @@
       stopMic();
       micFailed();
     }
+  }
+
+  // 인스타·카톡 등 앱 안 브라우저 감지 → 마이크가 막혀 있으니 바깥 브라우저로 안내
+  const ua = navigator.userAgent || '';
+  const inApp = /Instagram|FBAN|FBAV|KAKAOTALK|Line\//i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const openBtn = document.getElementById('openBtn');
+  const hint = document.getElementById('hint');
+
+  if (inApp){
+    status.innerHTML = '인스타 앱 안에서는 마이크가 막혀 있어요.<br>브라우저로 열면 진짜로 불어서 끌 수 있어요.';
+    micBtn.style.display = 'none';
+    openBtn.style.display = 'block';
+    tapBtn.textContent = '여기서 버튼으로 끄기';
+    hint.innerHTML = isIOS
+      ? '안 열리면 오른쪽 위 <b>⋯</b> → <b>외부 브라우저에서 열기</b>를 눌러주세요.'
+      : '안 열리면 오른쪽 위 <b>⋮</b> → <b>브라우저에서 열기</b>를 눌러주세요.';
+    openBtn.addEventListener('click', () => {
+      const url = location.href;
+      if (isIOS && url.startsWith('https://')) {
+        location.href = 'x-safari-' + url;           // iOS 17 이상: 사파리로 열기
+      } else if (isAndroid) {
+        location.href = 'intent://' + url.replace(/^https?:\/\//, '') +
+          '#Intent;scheme=https;package=com.android.chrome;end';
+      }
+      setTimeout(() => { hint.style.color = 'var(--ink)'; }, 800);  // 안 열리면 안내 문구 강조
+    });
   }
 
   micBtn.addEventListener('click', startMic);
