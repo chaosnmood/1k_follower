@@ -72,6 +72,14 @@
   .btn[disabled]{opacity:.55;cursor:default}
   .hint{font-size:12px;color:var(--sub);margin-top:14px}
 
+
+  .cake-wrap{touch-action:none;user-select:none;-webkit-user-select:none}
+  .swipe-guide{position:absolute;bottom:176px;left:50%;font-size:26px;z-index:3;pointer-events:none;
+               opacity:0}
+  .swipe-guide.on{animation:guide 2.2s ease-in-out infinite}
+  @keyframes guide{0%{transform:translateX(-80px) rotate(-10deg);opacity:0}15%{opacity:1}
+                   60%{transform:translateX(50px) rotate(10deg);opacity:1}80%,100%{transform:translateX(60px);opacity:0}}
+  .candle .flame.lean{animation:none}
   #confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:5}
   #confetti i{position:absolute;top:-16px;width:8px;height:13px;border-radius:2px;opacity:.95;animation:fall linear forwards}
   @keyframes fall{to{transform:translate(var(--dx),110vh) rotate(var(--rot));}}
@@ -165,7 +173,7 @@
   <span class="tag mono">FOLLOWERS 1,000</span>
   <p class="intro-title">팔로워 1,000명 기념,<small>같이 촛불 불어요</small></p>
 
-  <div class="cake-wrap" id="cake" aria-label="케이크. 탭해도 촛불이 꺼져요">
+  <div class="cake-wrap" id="cake" aria-label="케이크. 눌러도 촛불이 꺼져요">
     <div class="candles">
       <div class="candle" style="--c:var(--yellow)"><div class="flame"></div><div class="smoke"></div><div class="smoke s2"></div></div>
       <div class="candle" style="--c:var(--sky)"><div class="flame"></div><div class="smoke"></div><div class="smoke s2"></div></div>
@@ -179,11 +187,10 @@
     <div class="plate"></div>
   </div>
 
-  <p class="status" id="status">마이크를 켜고, 화면에 '후' 불어주세요.</p>
+  <p class="status" id="status">마이크를 켜고, 폰 아래쪽에 '후' 불어주세요.</p>
   <div class="meter" id="meter"><i></i></div>
 
   <div class="btns">
-    <button class="btn primary" id="openBtn" style="display:none">🧭 브라우저로 열어서 불기</button>
     <button class="btn primary" id="micBtn">🎤 마이크 켜고 불기</button>
     <button class="btn ghost" id="tapBtn">버튼으로 끄기</button>
   </div>
@@ -332,13 +339,19 @@
   const meterI  = meter.querySelector('i');
   const micBtn  = document.getElementById('micBtn');
   const tapBtn  = document.getElementById('tapBtn');
+  const hint    = document.getElementById('hint');
   const cake    = document.getElementById('cake');
   const candles = [...document.querySelectorAll('.candle')];
   const flames  = [...document.querySelectorAll('.flame')];
 
-  // 감도: 숫자를 낮추면 더 약하게 불어도 꺼져요
-  const THRESHOLD = 0.16;   // 소리 크기(0~1)
-  const HOLD_FRAMES = 6;    // 이만큼 연속으로 넘으면 '후'로 판단
+  // 감도: 숫자를 낮추면 약하게 불어도 꺼져요
+  const THRESHOLD   = 0.035;   // 소리 크기(0~1)
+  const HOLD_FRAMES = 2;      // 이만큼 연속으로 넘으면 '후'로 판단
+
+  const ua = navigator.userAgent || '';
+  const inApp = /Instagram|FBAN|FBAV|KAKAOTALK|Line\//i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
 
   let isOut = false, stream = null, ctx = null, raf = null;
 
@@ -374,8 +387,7 @@
   // 한 줄 문장이 박스 폭에 딱 맞도록 글자 크기 조절
   function fitLines(){
     document.querySelectorAll('.fit').forEach(el => {
-      let fs = 15;
-      el.style.fontSize = fs + 'px';
+      let fs = 15; el.style.fontSize = fs + 'px';
       while (el.scrollWidth > el.clientWidth && fs > 10){ fs -= .25; el.style.fontSize = fs + 'px'; }
     });
   }
@@ -409,28 +421,28 @@
   async function startMic(){
     if (isOut) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { micFailed(); return; }
+    // 아이폰 사파리: 오디오는 버튼을 누른 그 순간에 만들어야 작동해요
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = new AC();
+    if (ctx.resume) ctx.resume();
     micBtn.disabled = true;
     micBtn.textContent = '마이크 켜는 중…';
     try {
-      // 권한 창이 안 뜨고 멈춰 있으면 15초 뒤 버튼 안내로 넘어가기
       stream = await Promise.race([
-        navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
-        }),
+        navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false } }),
         new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 15000))
       ]);
-      const AC = window.AudioContext || window.webkitAudioContext;
-      ctx = new AC();
-      if (ctx.state === 'suspended') await ctx.resume();
+      if (ctx.state !== 'running') { try { await ctx.resume(); } catch(e){} }
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
-      src.connect(analyser);
+      const mute = ctx.createGain(); mute.gain.value = 0;   // 일부 사파리에서 소리값이 0으로만 나오는 문제 방지
+      src.connect(analyser); analyser.connect(mute); mute.connect(ctx.destination);
       const buf = new Uint8Array(analyser.fftSize);
       let hot = 0;
 
       micBtn.textContent = '듣고 있어요. 후—';
-      status.innerHTML = '<b>지금 화면에 \'후\' 불어주세요.</b>';
+      status.innerHTML = '<b>폰 아래쪽 마이크에 \'후\' 불어주세요.</b>';
       meter.classList.add('on');
 
       const loop = () => {
@@ -439,7 +451,7 @@
         for (let i = 0; i < buf.length; i++){ const v = (buf[i] - 128) / 128; sum += v * v; }
         const rms = Math.sqrt(sum / buf.length);
         meterI.style.width = Math.min(100, rms / THRESHOLD * 70) + '%';
-        const k = Math.min(rms * 4, .9);
+        const k = Math.min(rms * 5, .9);
         flames.forEach(f => f.style.transform = `scale(${1 - k * .35}, ${1 + k * .15}) rotate(${(Math.random() - .5) * k * 40}deg)`);
         hot = rms > THRESHOLD ? hot + 1 : Math.max(0, hot - 1);
         if (hot >= HOLD_FRAMES) { blowOut(); return; }
@@ -452,32 +464,21 @@
     }
   }
 
-  // 인스타·카톡 등 앱 안 브라우저 감지 → 마이크가 막혀 있으니 바깥 브라우저로 안내
-  const ua = navigator.userAgent || '';
-  const inApp = /Instagram|FBAN|FBAV|KAKAOTALK|Line\//i.test(ua);
-  const isIOS = /iPhone|iPad|iPod/i.test(ua);
-  const isAndroid = /Android/i.test(ua);
-  const openBtn = document.getElementById('openBtn');
-  const hint = document.getElementById('hint');
-
+  // 인스타·카톡 앱 안에서 열렸을 때
   if (inApp){
-    status.innerHTML = '인스타 앱 안에서는 마이크가 막혀 있어요.<br>브라우저로 열면 진짜로 불어서 끌 수 있어요.';
+    if (isAndroid && !sessionStorage.getItem('triedOut')) {
+      // 안드로이드: 바깥 브라우저로 자동으로 넘기기 (한 번만 시도)
+      try { sessionStorage.setItem('triedOut', '1'); } catch(e){}
+      location.href = 'intent://' + location.href.replace(/^https?:\/\//, '') + '#Intent;scheme=https;end';
+    }
     micBtn.style.display = 'none';
-    openBtn.style.display = 'block';
-    tapBtn.textContent = '여기서 버튼으로 끄기';
+    status.innerHTML = '인스타 앱 안에서는 마이크가 막혀 있어요.';
     hint.innerHTML = isIOS
-      ? '안 열리면 오른쪽 위 <b>⋯</b> → <b>외부 브라우저에서 열기</b>를 눌러주세요.'
-      : '안 열리면 오른쪽 위 <b>⋮</b> → <b>브라우저에서 열기</b>를 눌러주세요.';
-    openBtn.addEventListener('click', () => {
-      const url = location.href;
-      if (isIOS && url.startsWith('https://')) {
-        location.href = 'x-safari-' + url;           // iOS 17 이상: 사파리로 열기
-      } else if (isAndroid) {
-        location.href = 'intent://' + url.replace(/^https?:\/\//, '') +
-          '#Intent;scheme=https;package=com.android.chrome;end';
-      }
-      setTimeout(() => { hint.style.color = 'var(--ink)'; }, 800);  // 안 열리면 안내 문구 강조
-    });
+      ? '오른쪽 위 <b>⋯</b> → <b>외부 브라우저에서 열기</b>로 열면<br>진짜로 불어서 끌 수 있어요.'
+      : '오른쪽 위 <b>⋮</b> → <b>브라우저에서 열기</b>로 열면<br>진짜로 불어서 끌 수 있어요.';
+    hint.style.color = 'var(--ink)'; hint.style.fontSize = '14px';
+    tapBtn.classList.remove('ghost'); tapBtn.classList.add('primary');
+    tapBtn.textContent = '🕯️ 여기서 버튼으로 끄기';
   }
 
   micBtn.addEventListener('click', startMic);
